@@ -8,6 +8,7 @@ app.get("/user", (req, res) => {
   const query = "SELECT * FROM users WHERE id = " + userId;
   db.all(query, [], (err, rows) => res.json(rows));
 });
+// NEW route added in PR diff (should be ONLY finding!)
 app.get("/admin", (req, res) => {
   const role = req.query.role;
   const query = "SELECT * FROM users WHERE username = '" + role + "'";
