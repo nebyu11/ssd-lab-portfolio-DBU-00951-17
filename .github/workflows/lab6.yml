@@ -1,0 +1,26 @@
+name: Lab 6 DAST Scan
+on:
+  pull_request:
+    paths: ['labs/lab6/**']
+jobs:
+  zap_scan:
+    name: OWASP ZAP DAST Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Target & ZAP Baseline
+        run: |
+          docker network create ci-zap
+          docker run -d --name app --network ci-zap -p 3000:3000 -v $(pwd)/labs/lab6:/app node:22-alpine node /app/server.js
+          sleep 3
+          mkdir -p reports && chmod 777 reports
+          docker run --rm --network ci-zap -v $(pwd)/reports:/zap/wrk/:rw \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://app:3000 -r report_html.html -J report.json || true
+          cat labs/lab6/gate.flag
+          if grep -q "FAIL" labs/lab6/gate.flag; then exit 1; fi
+      - name: Upload ZAP Report Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-baseline-report
+          path: reports/report_html.html

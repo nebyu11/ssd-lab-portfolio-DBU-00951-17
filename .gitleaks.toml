@@ -1,0 +1,13 @@
+title = "Portfolio Gitleaks Config"
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aws-access-key-literal"
+description = "Hardcoded AWS Access Key ID (including AWS documentation example keys)"
+regex = '''(?i)(aws_access_key_id|aws_key|aws_secret_access_key)\s*[:=]\s*["'](AKIA[0-9A-Z]{16}|wJalrXUtnFEMI/[A-Za-z0-9/+=]{20,})["']'''
+
+[[rules]]
+id = "hardcoded-db-password"
+description = "Hardcoded database password assignment"
+regex = '''(?i)db_password\s*[:=]\s*["'][^"']{8,}["']'''

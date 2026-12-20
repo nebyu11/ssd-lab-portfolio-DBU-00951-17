@@ -1,0 +1,30 @@
+name: Lab 5 Supply Chain Security
+on:
+  pull_request:
+    paths: ['labs/lab5/**']
+jobs:
+  sca-and-sbom:
+    name: Trivy SCA & Syft SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run SCA (Trivy FS)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: 'labs/lab5'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+      - name: Generate SBOM (Syft)
+        if: always()
+        uses: anchore/sbom-action@v0
+        with:
+          path: labs/lab5
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json

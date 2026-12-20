@@ -1,0 +1,17 @@
+name: Lab 3 Semgrep Diff-Aware SAST
+on:
+  pull_request:
+    paths: ['labs/lab3/**']
+jobs:
+  semgrep:
+    name: Semgrep SAST (Diff-Aware)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          # Diff-aware: scan ONLY lines added vs base branch
+          semgrep scan --config p/javascript --config p/security-audit --baseline-commit origin/main --error labs/lab3/

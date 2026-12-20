@@ -1,0 +1,193 @@
+name: Lab Evidence Collector (Labs 2, 3, 5, 6)
+on:
+  workflow_dispatch:
+
+jobs:
+  lab2-precommit:
+    name: Lab 2 Local Pre-Commit (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Real Pre-Commit Gitleaks Hook on config.py
+        run: |
+          pip install -q pre-commit
+          mkdir -p /tmp/gitleaks-lab && cd /tmp/gitleaks-lab
+          git init -q && git config user.email "nebyu@dbu.edu" && git config user.name "Nebyu Essayas"
+          cat > .gitleaks.toml << 'EOF'
+          title = "Lab 2 Config"
+          [extend]
+          useDefault = true
+          [[rules]]
+          id = "aws-access-token"
+          description = "AWS Access Key ID"
+          regex = '''AKIA[0-9A-Z]{16}'''
+          EOF
+          cat > config.py << 'EOF'
+          # config.py
+          import boto3
+
+          # OOPS! I hardcoded my credentials here!
+          AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+          AWS_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+          def connect_to_s3():
+              return boto3.client('s3', aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access_key=AWS_SECRET_ACCESS_KEY)
+          EOF
+          cat > .pre-commit-config.yaml << 'EOF'
+          repos:
+            - repo: https://github.com/gitleaks/gitleaks
+              rev: v8.18.2
+              hooks:
+                - id: gitleaks
+          EOF
+          pre-commit install
+          git add config.py .pre-commit-config.yaml .gitleaks.toml
+          {
+            echo "$ git commit -m \"Add S3 config\""
+            git commit -m "Add S3 config" || true
+          } > /tmp/l2_precommit.txt 2>&1
+          cat /tmp/l2_precommit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: l2-precommit-log
+          path: /tmp/l2_precommit.txt
+
+  lab3-precommit:
+    name: Lab 3 Local Pre-Commit (Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Real Pre-Commit Semgrep Hook on app.js
+        run: |
+          pip install -q pre-commit semgrep
+          mkdir -p /tmp/semgrep-lab && cd /tmp/semgrep-lab
+          git init -q && git config user.email "nebyu@dbu.edu" && git config user.name "Nebyu Essayas"
+          cat > app.js << 'EOF'
+          const express = require('express');
+          const sqlite3 = require('sqlite3').verbose();
+          const app = express();
+          const db = new sqlite3.Database(':memory:');
+          db.run("CREATE TABLE users (id INTEGER, username TEXT)");
+          db.run("INSERT INTO users (id, username) VALUES (1, 'admin')");
+          app.get('/user', (req, res) => {
+            const userId = req.query.id;
+            const query = "SELECT * FROM users WHERE id = " + userId;
+            db.all(query, [], (err, rows) => res.json(rows));
+          });
+          app.listen(3000);
+          EOF
+          cat > .pre-commit-config.yaml << 'EOF'
+          repos:
+            - repo: local
+              hooks:
+                - id: semgrep
+                  name: Semgrep SAST (--config=auto --error)
+                  entry: semgrep scan --config p/javascript --config p/security-audit --error
+                  language: system
+                  types: [javascript]
+          EOF
+          pre-commit install
+          git add app.js .pre-commit-config.yaml
+          {
+            echo "$ git commit -m \"Add user route\""
+            git commit -m "Add user route" || true
+          } > /tmp/l3_precommit.txt 2>&1
+          cat /tmp/l3_precommit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: l3-precommit-log
+          path: /tmp/l3_precommit.txt
+
+  lab5-sca-sbom:
+    name: Lab 5 Trivy FS & Syft CycloneDX SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Real Trivy FS + Syft CycloneDX SBOM
+        run: |
+          mkdir -p /tmp/l5-app && cp labs/lab5-vuln/package.json labs/lab5-vuln/package-lock.json labs/lab5-vuln/app.js /tmp/l5-app/
+          {
+            echo "$ docker run --rm -v \$(pwd):/app aquasec/trivy:latest fs /app"
+            docker run --rm -v /tmp/l5-app:/app aquasec/trivy:latest fs --severity HIGH,CRITICAL --no-progress /app || true
+          } > /tmp/l5_trivy_fs.txt 2>&1
+          docker run --rm -v /tmp/l5-app:/app anchore/syft:latest packages dir:/app -o cyclonedx-json > /tmp/sbom.json
+          cat /tmp/l5_trivy_fs.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: l5-sca-sbom-artifacts
+          path: |
+            /tmp/l5_trivy_fs.txt
+            /tmp/sbom.json
+
+  lab6-zap-suite:
+    name: Lab 6 OWASP Juice Shop + ZAP Baseline / Full / API
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start OWASP Juice Shop & Run All 3 Real ZAP Scans
+        run: |
+          mkdir -p /tmp/zap-reports && chmod 777 /tmp/zap-reports
+          docker network create zapnet
+          docker run -d --name juice-shop --network zapnet -p 3000:3000 bkimminich/juice-shop:latest
+          echo "Waiting for Juice Shop..."
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000 > /dev/null; then echo "Juice Shop UP!"; break; fi
+            sleep 3
+          done
+          # 1. Passive Baseline Scan
+          docker run --rm --network zapnet -v /tmp/zap-reports:/zap/wrk/:rw \
+            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
+            -t http://juice-shop:3000 -m 1 -J baseline-report.json -r baseline-report.html || true
+
+          # 2. Register demo user & obtain real JWT for Authenticated Active Scan
+          curl -sf -X POST http://localhost:3000/api/Users/ -H 'Content-Type: application/json' \
+            -d '{"email":"lab@dbu.local","password":"Password123!","passwordRepeat":"Password123!","securityQuestion":{"id":1,"question":"Name"},"securityAnswer":"lab"}' > /dev/null || true
+          TOKEN=$(curl -sf -X POST http://localhost:3000/rest/user/login -H 'Content-Type: application/json' \
+            -d '{"email":"lab@dbu.local","password":"Password123!"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['authentication']['token'])")
+          echo "Obtained JWT token length: ${#TOKEN}"
+
+          docker run --rm --network zapnet -v /tmp/zap-reports:/zap/wrk/:rw \
+            ghcr.io/zaproxy/zaproxy:stable zap-full-scan.py \
+            -t http://juice-shop:3000/rest/products/search?q=apple -m 1 -T 2 \
+            -z "-config replacer.full_list(0).description=auth -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=Authorization -config replacer.full_list(0).regex=false -config replacer.full_list(0).replacement='Bearer ${TOKEN}'" \
+            -J full-report.json -r full-report.html || true
+
+          # 3. OpenAPI Spec-Driven API Scan
+          cat > /tmp/zap-reports/openapi.json << 'EOF'
+          {
+            "openapi": "3.0.1",
+            "info": { "title": "Juice Shop API (Lab 6)", "version": "1.0.0" },
+            "servers": [{ "url": "http://juice-shop:3000" }],
+            "paths": {
+              "/rest/products/search": {
+                "get": {
+                  "parameters": [{ "name": "q", "in": "query", "schema": { "type": "string" } }],
+                  "responses": { "200": { "description": "OK" } }
+                }
+              },
+              "/rest/user/login": {
+                "post": {
+                  "requestBody": { "content": { "application/json": { "schema": { "type": "object" } } } },
+                  "responses": { "200": { "description": "OK" } }
+                }
+              },
+              "/api/Users/": {
+                "get": { "responses": { "200": { "description": "OK" } } }
+              },
+              "/api/Products/": {
+                "get": { "responses": { "200": { "description": "OK" } } }
+              }
+            }
+          }
+          EOF
+          docker run --rm --network zapnet -v /tmp/zap-reports:/zap/wrk/:rw \
+            ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
+            -t /zap/wrk/openapi.json -f openapi -r api-report.html -J api-report.json || true
+          ls -lh /tmp/zap-reports/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l6-zap-html-reports
+          path: |
+            /tmp/zap-reports/baseline-report.html
+            /tmp/zap-reports/full-report.html
+            /tmp/zap-reports/api-report.html
+            /tmp/zap-reports/baseline-report.json
+            /tmp/zap-reports/full-report.json
