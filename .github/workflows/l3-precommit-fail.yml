@@ -1,0 +1,48 @@
+name: Lab 3 Pre-Commit Hook Evidence
+on:
+  workflow_dispatch:
+jobs:
+  l3-hook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Real Pre-Commit Semgrep Hook Blocking SQLi
+        run: |
+          pip install -q pre-commit semgrep
+          mkdir -p /tmp/semgrep-l3 && cd /tmp/semgrep-l3
+          cp "$GITHUB_WORKSPACE/.semgrep/sqli.yml" ./sqli.yml
+          git init -q && git config user.email "nebyu@dbu.edu" && git config user.name "Nebyu Essayas"
+          cat > app.js << 'EOF'
+          const express = require('express');
+          const sqlite3 = require('sqlite3').verbose();
+          const app = express();
+          const db = new sqlite3.Database(':memory:');
+          db.run("CREATE TABLE users (id INTEGER, username TEXT)");
+          app.get('/user', (req, res) => {
+            const userId = req.query.id;
+            const query = "SELECT * FROM users WHERE id = " + userId;
+            db.all(query, [], (err, rows) => res.json(rows));
+          });
+          app.listen(3000);
+          EOF
+          cat > .pre-commit-config.yaml << 'EOF'
+          repos:
+            - repo: local
+              hooks:
+                - id: semgrep
+                  name: Semgrep SAST (--config=sqli.yml --error)
+                  entry: semgrep scan --config sqli.yml --error
+                  language: system
+                  types: [javascript]
+          EOF
+          pre-commit install
+          git add app.js .pre-commit-config.yaml
+          {
+            echo "$ git commit -m \"Add user route\""
+            git commit -m "Add user route" || true
+          } > /tmp/l3_precommit_fail.txt 2>&1
+          cat /tmp/l3_precommit_fail.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: l3-precommit-fail-log
+          path: /tmp/l3_precommit_fail.txt
