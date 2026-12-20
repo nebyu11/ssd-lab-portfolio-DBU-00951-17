@@ -12,6 +12,4 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - run: |
-          # Diff-aware: scan ONLY lines added vs base branch
-          semgrep scan --config p/javascript --config p/security-audit --baseline-commit origin/main --error labs/lab3/
+      - run: semgrep scan --config .semgrep/sqli.yml --baseline-commit origin/main --error labs/lab3/

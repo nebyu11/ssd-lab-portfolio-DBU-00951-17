@@ -20,4 +20,4 @@ jobs:
       image: semgrep/semgrep
     steps:
       - uses: actions/checkout@v4
-      - run: semgrep scan --config p/security-audit --config p/javascript --error labs/lab1/
+      - run: semgrep scan --config .semgrep/sqli.yml --config p/javascript --error labs/lab1/

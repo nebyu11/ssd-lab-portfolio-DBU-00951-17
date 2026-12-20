@@ -1,0 +1,16 @@
+rules:
+  - id: javascript.express.security.audit.sqlite-sqli-string-concat
+    languages: [javascript]
+    severity: ERROR
+    message: >
+      Potential SQL Injection (CWE-89): untrusted input is concatenated directly into a SQL query
+      passed to db.all(). This merges the SQL control plane and data plane. Use parameterized queries (?).
+    metadata:
+      cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command"]
+    patterns:
+      - pattern-either:
+          - pattern: db.all($Q + $X, ...)
+          - pattern: |
+              const $SQL = $Q + $X;
+              ...
+              db.all($SQL, ...);
