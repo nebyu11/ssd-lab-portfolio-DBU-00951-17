@@ -1,0 +1,220 @@
+name: Public Lab Evidence Summary (GitHub UI)
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which evidence card to generate"
+        required: true
+        type: choice
+        options:
+          - L2-1
+          - L3-1
+          - L4-1
+          - L5-1
+          - L5-2
+
+jobs:
+  l2-1:
+    name: "L2-1 | Gitleaks Pre-Commit Hook (config.py)"
+    if: inputs.target == 'L2-1'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Real Pre-Commit Gitleaks Hook & Publish Summary
+        run: |
+          pip install -q pre-commit
+          mkdir -p /tmp/gitleaks-lab && cd /tmp/gitleaks-lab
+          git init -q && git config user.email "nebyu@dbu.edu" && git config user.name "Nebyu Essayas"
+          cat > .gitleaks.toml << 'EOF'
+          title = "Lab 2 Config"
+          [extend]
+          useDefault = true
+          [[rules]]
+          id = "aws-access-token"
+          description = "AWS Access Key ID"
+          regex = '''AKIA[0-9A-Z]{16}'''
+          EOF
+          cat > config.py << 'EOF'
+          # config.py
+          import boto3
+
+          # Hardcoded fake AWS credentials for Lab 2 test (lines 5-6)
+          AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+          AWS_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+          def connect_to_s3():
+              return boto3.client('s3', aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access_key=AWS_SECRET_ACCESS_KEY)
+          EOF
+          cat > .pre-commit-config.yaml << 'EOF'
+          repos:
+            - repo: https://github.com/gitleaks/gitleaks
+              rev: v8.18.2
+              hooks:
+                - id: gitleaks
+          EOF
+          pre-commit install >/dev/null
+          git add config.py .pre-commit-config.yaml .gitleaks.toml
+          set +e
+          OUT=$(git commit -m "Add S3 config" 2>&1)
+          RC=$?
+          set -e
+          CLEAN=$(printf '%s' "$OUT" | sed -r 's/\x1B\[[0-9;]*[mK]//g')
+          {
+            echo "### L2-1 — Real Pre-Commit Hook Blocking \`config.py\` (exit code \`$RC\`)"
+            echo "**Runner:** \`ubuntu-latest\` &nbsp;|&nbsp; **Tool:** \`pre-commit\` + \`gitleaks v8.18.2\`"
+            echo ""
+            echo '```text'
+            echo '$ git commit -m "Add S3 config"'
+            printf '%s\n' "$CLEAN"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  l3-1:
+    name: "L3-1 | Semgrep Pre-Commit Hook (SQLi CWE-89)"
+    if: inputs.target == 'L3-1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Real Pre-Commit Semgrep Hook & Publish Summary
+        run: |
+          pip install -q pre-commit semgrep
+          mkdir -p /tmp/semgrep-l3 && cd /tmp/semgrep-l3
+          cp "$GITHUB_WORKSPACE/.semgrep/sqli.yml" ./sqli.yml
+          git init -q && git config user.email "nebyu@dbu.edu" && git config user.name "Nebyu Essayas"
+          cat > app.js << 'EOF'
+          const express = require('express');
+          const sqlite3 = require('sqlite3').verbose();
+          const app = express();
+          const db = new sqlite3.Database(':memory:');
+          db.run("CREATE TABLE users (id INTEGER, username TEXT)");
+          app.get('/user', (req, res) => {
+            const userId = req.query.id;
+            const query = "SELECT * FROM users WHERE id = " + userId;
+            db.all(query, [], (err, rows) => res.json(rows));
+          });
+          app.listen(3000);
+          EOF
+          cat > .pre-commit-config.yaml << 'EOF'
+          repos:
+            - repo: local
+              hooks:
+                - id: semgrep
+                  name: Semgrep SAST (--config=sqli.yml --error)
+                  entry: semgrep scan --config sqli.yml --error
+                  language: system
+                  types: [javascript]
+          EOF
+          pre-commit install >/dev/null
+          git add app.js .pre-commit-config.yaml
+          set +e
+          OUT=$(git commit -m "Add user route" 2>&1)
+          RC=$?
+          set -e
+          CLEAN=$(printf '%s' "$OUT" | sed -r 's/\x1B\[[0-9;]*[mK]//g')
+          {
+            echo "### L3-1 — Real Pre-Commit Hook Blocking SQLi (exit code \`$RC\`)"
+            echo "**Runner:** \`ubuntu-latest\` &nbsp;|&nbsp; **Tool:** \`pre-commit\` + \`semgrep --config sqli.yml --error\`"
+            echo ""
+            echo '```text'
+            echo '$ git commit -m "Add user route"'
+            printf '%s\n' "$CLEAN"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  l4-1:
+    name: "L4-1 | ESLint Security Check (no-eval)"
+    if: inputs.target == 'L4-1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run Real ESLint no-eval & Publish Summary
+        run: |
+          mkdir -p /tmp/l4 && cd /tmp/l4
+          cat > package.json << 'EOF'
+          { "name": "lab4-eslint", "version": "1.0.0", "private": true }
+          EOF
+          cat > .eslintrc.json << 'EOF'
+          {
+            "env": { "node": true, "es2021": true },
+            "extends": ["eslint:recommended", "plugin:security/recommended"],
+            "parserOptions": { "ecmaVersion": 12 },
+            "rules": {
+              "no-eval": "error",
+              "security/detect-object-injection": "warn"
+            }
+          }
+          EOF
+          cat > app.js << 'EOF'
+          const express = require('express');
+          const app = express();
+          app.get('/calculate', (req, res) => {
+            const expression = req.query.math;
+            try {
+              const result = eval(expression);
+              res.send(`Result: ${result}`);
+            } catch (error) {
+              res.status(400).send("Invalid expression");
+            }
+          });
+          app.listen(3000);
+          EOF
+          npm install --no-audit --no-fund --silent eslint@8.56.0 eslint-plugin-security@1.7.1
+          set +e
+          OUT=$(npx eslint app.js --max-warnings=0 2>&1)
+          RC=$?
+          set -e
+          CLEAN=$(printf '%s' "$OUT" | sed -r 's/\x1B\[[0-9;]*[mK]//g')
+          {
+            echo "### L4-1 — Real ESLint Security Failure: \`no-eval\` (exit code \`$RC\`)"
+            echo "**Runner:** \`ubuntu-latest\` &nbsp;|&nbsp; **Tool:** \`eslint@8.56.0\` + \`eslint-plugin-security@1.7.1\`"
+            echo ""
+            echo '```text'
+            echo '$ npx eslint app.js --max-warnings=0'
+            printf '%s\n' "$CLEAN"
+            echo "EXIT CODE: $RC"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  l5-1:
+    name: "L5-1 | Trivy FS Scan (lodash@4.17.15)"
+    if: inputs.target == 'L5-1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Real Trivy Docker FS Scan & Publish Summary
+        run: |
+          mkdir -p /tmp/l5-app && cp labs/lab5-vuln/package.json labs/lab5-vuln/package-lock.json labs/lab5-vuln/app.js /tmp/l5-app/
+          set +e
+          OUT=$(docker run --rm -v /tmp/l5-app:/app aquasec/trivy:latest fs --severity HIGH,CRITICAL --no-progress /app 2>&1)
+          RC=$?
+          set -e
+          {
+            echo "### L5-1 — Real Trivy Filesystem Scan (\`package-lock.json\` — \`lodash@4.17.15\`)"
+            echo "**Runner:** \`ubuntu-latest\` + Docker &nbsp;|&nbsp; **Image:** \`aquasec/trivy:latest\`"
+            echo ""
+            echo '```text'
+            echo '$ docker run --rm -v $(pwd):/app aquasec/trivy:latest fs --severity HIGH,CRITICAL /app'
+            printf '%s\n' "$OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  l5-2:
+    name: "L5-2 | Syft CycloneDX SBOM (lodash@4.17.15)"
+    if: inputs.target == 'L5-2'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Real Syft Docker SBOM & Publish Summary
+        run: |
+          mkdir -p /tmp/l5-app && cp labs/lab5-vuln/package.json labs/lab5-vuln/package-lock.json labs/lab5-vuln/app.js /tmp/l5-app/
+          docker run --rm -v /tmp/l5-app:/app anchore/syft:latest packages dir:/app -o cyclonedx-json > /tmp/sbom.json
+          EXCERPT=$(python3 -c 'import json; d=json.load(open("/tmp/sbom.json")); c=[x for x in d.get("components",[]) if x.get("name") in ("lodash","express")]; print(json.dumps({"bomFormat":d.get("bomFormat"),"specVersion":d.get("specVersion"),"componentsTotal":len(d.get("components",[])),"excerpt":c[:2]}, indent=2))')
+          {
+            echo "### L5-2 — Real Syft CycloneDX SBOM Excerpt (\`lodash@4.17.15\`)"
+            echo "**Runner:** \`ubuntu-latest\` + Docker &nbsp;|&nbsp; **Image:** \`anchore/syft:latest\`"
+            echo ""
+            echo '```json'
+            printf '%s\n' "$EXCERPT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
